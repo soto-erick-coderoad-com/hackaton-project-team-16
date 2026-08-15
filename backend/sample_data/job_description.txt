@@ -1,0 +1,29 @@
+Senior QA Automation Engineer
+
+About the Role
+We are looking for a Senior QA Automation Engineer to join our engineering team. You will lead our test automation strategy and work closely with developers to ensure high-quality software delivery.
+
+Requirements
+- 5+ years of experience in test automation
+- Strong proficiency in Playwright and TypeScript
+- Experience with API testing and contract testing
+- CI/CD pipeline management (GitHub Actions, Jenkins)
+- Docker and container-based test environments
+- Test architecture and framework design
+- Experience mentoring junior team members
+
+Nice to Have
+- Kubernetes experience
+- Cloud architecture (AWS/GCP)
+- Performance and load testing
+- Security testing
+- Mobile testing experience
+
+Responsibilities
+- Design and implement test automation frameworks
+- Lead automation strategy for web and API testing
+- Mentor junior team members on testing best practices
+- Collaborate with development teams on quality initiatives
+- Maintain CI/CD pipelines for automated testing
+- Establish testing standards and best practices
+- Drive test coverage and quality metrics

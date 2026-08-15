@@ -1,0 +1,37 @@
+Alex Rodriguez
+Senior QA Automation Engineer
+alex.rodriguez@email.com | San Francisco, CA
+
+PROFESSIONAL EXPERIENCE
+
+Senior QA Automation Engineer | TechCorp | 2021 - Present
+- Led migration from Selenium to Playwright, reducing test execution time by 60%
+- Designed Page Object Model architecture for 500+ automated test cases
+- Implemented CI/CD pipeline with GitHub Actions for automated test execution
+- Mentored team of 3 junior QA engineers
+- Established testing standards adopted across 4 engineering teams
+
+QA Engineer | StartupXYZ | 2018 - 2021
+- Built API test automation framework using Python and Pytest
+- Implemented performance testing using JMeter, identifying 3 critical bottlenecks
+- Developed Selenium WebDriver test suites for 12 web applications
+- Integrated automated tests into Jenkins CI pipeline
+
+Junior Test Engineer | SoftSolutions | 2016 - 2018
+- Manual and automated testing of web applications
+- Created test plans and test cases for 5 product releases
+- Bug tracking and reporting using Jira
+
+TECHNICAL SKILLS
+
+Languages: TypeScript, Python, JavaScript, Java
+Frameworks: Playwright, Selenium WebDriver, Pytest, Jest, Mocha
+Tools: Jenkins, GitHub Actions, Docker, Postman, JMeter, Grafana
+Practices: CI/CD, Agile/Scrum, Test Architecture, Code Review
+
+CERTIFICATIONS
+- ISTQB Foundation Level (2017)
+- AWS Cloud Practitioner (2022)
+
+EDUCATION
+B.S. Computer Science | University of California, Berkeley | 2016
