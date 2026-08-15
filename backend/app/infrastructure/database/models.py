@@ -7,14 +7,15 @@ from datetime import datetime
 from typing import Optional
 
 from sqlalchemy import (
+    Boolean,
     JSON,
     DateTime,
-
     Float,
     ForeignKey,
     Integer,
     String,
     Text,
+    UniqueConstraint,
     func,
 )
 from sqlalchemy.dialects.postgresql import UUID
@@ -170,6 +171,8 @@ class InterviewQuestionModel(Base):
     expected_evidence: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
     follow_up_strategy: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     order_index: Mapped[int] = mapped_column(Integer, default=0)
+    source: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    bank_question_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     interview: Mapped["InterviewModel"] = relationship(back_populates="questions")
@@ -234,3 +237,237 @@ class InterviewReportModel(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     interview: Mapped["InterviewModel"] = relationship(back_populates="report")
+
+
+
+# ===========================================================================
+# Question Bank Models
+# ===========================================================================
+
+
+class QuestionBankModel(Base):
+    """Reusable interview questions with rich metadata."""
+    __tablename__ = "question_bank"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    question_text: Mapped[str] = mapped_column(Text, nullable=False)
+    profile: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    role: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    seniority: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    technology: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    skill: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    category: Mapped[str] = mapped_column(String(50), nullable=False, default="technical")
+    difficulty: Mapped[str] = mapped_column(String(20), nullable=False, default="medium")
+    language: Mapped[str] = mapped_column(String(20), nullable=False, default="English")
+    source: Mapped[str] = mapped_column(String(50), nullable=False, default="question_bank")
+    mandatory: Mapped[bool] = mapped_column(default=False)
+    active: Mapped[bool] = mapped_column(default=True)
+    human_approved: Mapped[bool] = mapped_column(default=False)
+    quality_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    usage_count: Mapped[int] = mapped_column(Integer, default=0)
+    average_rating: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    tags: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
+    metadata_extra: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_by: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    versions: Mapped[list["QuestionVersionModel"]] = relationship(back_populates="question")
+    feedbacks: Mapped[list["QuestionFeedbackModel"]] = relationship(back_populates="question")
+
+
+class QuestionVersionModel(Base):
+    """Tracks question edits for historical integrity."""
+    __tablename__ = "question_versions"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    question_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("question_bank.id"), nullable=False
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    question_text: Mapped[str] = mapped_column(Text, nullable=False)
+    change_summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    updated_by: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    question: Mapped["QuestionBankModel"] = relationship(back_populates="versions")
+
+
+class QuestionFeedbackModel(Base):
+    """Human feedback on questions for continuous improvement."""
+    __tablename__ = "question_feedback"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    question_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("question_bank.id"), nullable=False
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id"), nullable=False
+    )
+    interview_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("interviews.id"), nullable=True
+    )
+    rating: Mapped[int] = mapped_column(Integer, nullable=False)  # 1-5
+    approved: Mapped[Optional[bool]] = mapped_column(nullable=True)
+    comment: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    question: Mapped["QuestionBankModel"] = relationship(back_populates="feedbacks")
+
+
+# ===========================================================================
+# Candidate Application Models
+# ===========================================================================
+
+
+class CandidateApplicationModel(Base):
+    """Tracks candidate applications to prevent duplicates."""
+    __tablename__ = "candidate_applications"
+    __table_args__ = (
+        UniqueConstraint("candidate_email", "job_id", name="uq_candidate_job"),
+        UniqueConstraint(
+            "candidate_email", "company_id", "canonical_role", "seniority",
+            name="uq_candidate_role_fallback"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    candidate_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id"), nullable=True
+    )
+    candidate_email: Mapped[str] = mapped_column(String(255), nullable=False)
+    interview_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("interviews.id"), nullable=True
+    )
+    job_id: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    company_id: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    canonical_role: Mapped[str] = mapped_column(String(500), nullable=False)
+    seniority: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    status: Mapped[str] = mapped_column(String(50), nullable=False, default="applied")
+    cv_filename: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+# ===========================================================================
+# Interview Policy / Configuration Models
+# ===========================================================================
+
+
+class InterviewPolicyModel(Base):
+    """Configurable interview policy per profile/seniority."""
+    __tablename__ = "interview_policies"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    profile: Mapped[str] = mapped_column(String(255), nullable=False)
+    seniority: Mapped[str] = mapped_column(String(100), nullable=False)
+    categories_config: Mapped[dict] = mapped_column(JSON, nullable=False)
+    # e.g. {"technical": {"required": true, "minimum_questions": 5}, ...}
+    total_questions: Mapped[int] = mapped_column(Integer, default=12)
+    jd_question_percentage: Mapped[int] = mapped_column(Integer, default=60)
+    cv_question_percentage: Mapped[int] = mapped_column(Integer, default=40)
+    active: Mapped[bool] = mapped_column(default=True)
+    created_by: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class InterviewConfigurationModel(Base):
+    """Per-interview configuration set by recruiter."""
+    __tablename__ = "interview_configurations"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    interview_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("interviews.id"), unique=True, nullable=False
+    )
+    total_questions: Mapped[int] = mapped_column(Integer, default=12)
+    jd_question_percentage: Mapped[int] = mapped_column(Integer, default=60)
+    cv_question_percentage: Mapped[int] = mapped_column(Integer, default=40)
+    show_question_text: Mapped[bool] = mapped_column(default=True)
+    voice_gender: Mapped[str] = mapped_column(String(20), default="female")
+    allow_candidate_voice_selection: Mapped[bool] = mapped_column(default=False)
+    categories_config: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    # e.g. {"technical": true, "behavioral": true, "leadership": false, ...}
+    use_mandatory_questions: Mapped[bool] = mapped_column(default=True)
+    reuse_approved_questions: Mapped[bool] = mapped_column(default=True)
+    generate_only_when_needed: Mapped[bool] = mapped_column(default=True)
+    minimum_match_percentage: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+# ===========================================================================
+# Taxonomy Models
+# ===========================================================================
+
+
+class TaxonomySkillModel(Base):
+    """Canonical skill taxonomy with synonyms."""
+    __tablename__ = "taxonomy_skills"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    canonical_name: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
+    synonyms: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
+    # e.g. ["UI Automation", "Web Automation", "Browser Automation Testing"]
+    category: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    active: Mapped[bool] = mapped_column(default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class TaxonomyTechnologyModel(Base):
+    """Canonical technology taxonomy with synonyms."""
+    __tablename__ = "taxonomy_technologies"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    canonical_name: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
+    synonyms: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
+    # e.g. ["Playwright JS", "Microsoft Playwright"]
+    related_skills: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
+    category: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    active: Mapped[bool] = mapped_column(default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class TaxonomyRoleModel(Base):
+    """Canonical role taxonomy for normalization."""
+    __tablename__ = "taxonomy_roles"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    canonical_name: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
+    synonyms: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
+    job_family: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    seniority_levels: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
+    active: Mapped[bool] = mapped_column(default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class TaxonomyAcronymModel(Base):
+    """Acronym expansion knowledge base."""
+    __tablename__ = "taxonomy_acronyms"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    acronym: Mapped[str] = mapped_column(String(50), unique=True, nullable=False)
+    expansion: Mapped[str] = mapped_column(String(500), nullable=False)
+    synonyms: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
+    related_technologies: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
+    related_skills: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
+    active: Mapped[bool] = mapped_column(default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

@@ -95,6 +95,9 @@ class ReportingAgent:
         report = validated.model_dump()
         report["disclaimer"] = self.DISCLAIMER
 
+        # Add question source composition metadata (for recruiter analytics)
+        report["question_composition"] = self._extract_question_composition(interview_plan)
+
         logger.info(
             "report_generated",
             candidate=validated.candidate_name,
@@ -103,6 +106,40 @@ class ReportingAgent:
         )
 
         return report
+
+    def _extract_question_composition(self, interview_plan: dict[str, Any]) -> dict[str, Any]:
+        """Extract question source composition for the report.
+
+        Shows recruiters where interview questions came from.
+        """
+        questions = interview_plan.get("questions", [])
+        composition = {
+            "total": len(questions),
+            "mandatory": 0,
+            "question_bank": 0,
+            "positive_feedback": 0,
+            "job_description": 0,
+            "candidate_cv": 0,
+            "job_and_cv": 0,
+            "behavioral": 0,
+            "leadership": 0,
+            "cultural_fit": 0,
+            "generated": 0,
+        }
+
+        for q in questions:
+            source = q.get("source", "generated")
+            if source in composition:
+                composition[source] += 1
+            else:
+                composition["generated"] += 1
+
+        # Also include the pre-computed summary if available
+        plan_summary = interview_plan.get("composition_summary")
+        if plan_summary:
+            composition["summary"] = plan_summary
+
+        return composition
 
     def _apply_guardrails(
         self,

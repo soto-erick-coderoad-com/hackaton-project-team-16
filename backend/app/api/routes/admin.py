@@ -219,3 +219,41 @@ async def list_all_interviews(
         }
         for i in interviews
     ]
+
+
+# ---- AI Provider Configuration ----
+
+
+@router.get("/ai-providers")
+async def get_ai_provider_config(admin: RequireAdmin) -> dict[str, Any]:
+    """Get current AI provider configuration (admin only).
+
+    Never exposes API keys - only shows which providers are configured
+    and the current routing.
+    """
+    from app.core.config import get_settings
+
+    settings = get_settings()
+    return {
+        "default_provider": settings.default_llm_provider,
+        "providers": {
+            "gemini": {
+                "configured": settings.has_gemini,
+                "model": settings.gemini_model,
+            },
+            "openai": {
+                "configured": settings.has_openai,
+                "model": settings.openai_model,
+            },
+            "anthropic": {
+                "configured": settings.has_anthropic,
+                "model": settings.anthropic_model,
+            },
+        },
+        "routing": {
+            "task_routing": settings.task_routing_config,
+            "fallback_enabled": settings.llm_fallback_enabled,
+            "fallback_provider": settings.llm_fallback_provider,
+            "max_retries": settings.llm_max_retries,
+        },
+    }

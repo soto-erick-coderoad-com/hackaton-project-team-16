@@ -331,6 +331,16 @@ async def voice_interview_websocket(
             questions = interview_plan.get("questions", [])
             current_idx = interview_state.get("current_question_index", 0)
 
+            # Get voice preference from interview configuration
+            voice_id = None
+            try:
+                config = interview_plan.get("_configuration", {})
+                voice_gender = config.get("voice_gender", "")
+                if voice_gender and hasattr(tts, "get_voice_id_for_gender"):
+                    voice_id = tts.get_voice_id_for_gender(voice_gender)
+            except Exception:
+                pass
+
             if current_idx >= len(questions):
                 await session.send_message("interview_complete", {"message": "Interview already completed"})
                 await websocket.close()
@@ -349,7 +359,7 @@ async def voice_interview_websocket(
 
             # Synthesize and send the first question as audio
             try:
-                audio = await tts.synthesize(welcome_text)
+                audio = await tts.synthesize(welcome_text, voice_id)
                 if audio:
                     await session.send_audio(audio)
             except Exception as e:
@@ -426,7 +436,7 @@ async def voice_interview_websocket(
                     if response.get("is_complete"):
                         # Synthesize final message
                         try:
-                            audio = await tts.synthesize(response_text)
+                            audio = await tts.synthesize(response_text, voice_id)
                             if audio:
                                 await session.send_audio(audio)
                         except Exception:
@@ -439,7 +449,7 @@ async def voice_interview_websocket(
                     else:
                         # Synthesize response audio
                         try:
-                            audio = await tts.synthesize(response_text)
+                            audio = await tts.synthesize(response_text, voice_id)
                             if audio:
                                 await session.send_audio(audio)
                         except Exception as e:

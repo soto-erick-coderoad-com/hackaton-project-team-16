@@ -68,6 +68,48 @@ class Settings(BaseSettings):
     tts_provider: str = "elevenlabs"  # elevenlabs | mock
     voice_orchestration_mode: str = "direct"  # direct | flowise | n8n
 
+    # Voice gender IDs (ElevenLabs)
+    voice_female_id: str = "21m00Tcm4TlvDq8ikWAM"  # Rachel
+    voice_male_id: str = "ErXwobaYiN019PkySvjV"  # Antoni
+
+    # Question retrieval
+    question_retrieval_threshold: float = 0.80
+    question_retrieval_max_results: int = 10
+
+    # Multi-model AI providers
+    openai_api_key: str = ""
+    openai_model: str = "gpt-4o"
+    anthropic_api_key: str = ""
+    anthropic_model: str = "claude-sonnet-4-20250514"
+
+    # LLM routing
+    default_llm_provider: str = "gemini"  # gemini | openai | anthropic
+    llm_fallback_enabled: bool = True
+    llm_fallback_provider: str = "openai"
+    llm_max_retries: int = 2
+
+    # Task-specific provider routing (JSON string)
+    # Format: {"task_name": "provider_name", ...}
+    # Example: {"question_generation": "anthropic", "report_generation": "gemini"}
+    llm_task_routing: str = "{}"
+
+    @property
+    def has_openai(self) -> bool:
+        return bool(self.openai_api_key)
+
+    @property
+    def has_anthropic(self) -> bool:
+        return bool(self.anthropic_api_key)
+
+    @property
+    def task_routing_config(self) -> dict:
+        """Parse task routing from JSON string."""
+        import json
+        try:
+            return json.loads(self.llm_task_routing) if self.llm_task_routing else {}
+        except (json.JSONDecodeError, TypeError):
+            return {}
+
     @property
     def is_development(self) -> bool:
         return self.environment == Environment.DEVELOPMENT

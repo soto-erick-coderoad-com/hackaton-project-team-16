@@ -84,7 +84,11 @@ def service(mock_repo, mock_llm, mock_parser, mock_observability, mock_vector_st
 @pytest.mark.asyncio
 async def test_create_interview(service, mock_repo):
     result = await service.create_interview("Test Interview")
-    mock_repo.create.assert_called_once_with({"title": "Test Interview", "recruiter_id": None})
+    mock_repo.create.assert_called_once_with({
+        "title": "Test Interview",
+        "recruiter_id": None,
+        "interview_plan": {"_num_questions": 10},
+    })
     assert "id" in result
 
 

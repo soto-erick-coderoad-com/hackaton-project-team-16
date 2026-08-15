@@ -87,3 +87,15 @@ app.include_router(voice_router, prefix="/api/v1")
 
 from app.api.routes.voice_ws import router as voice_ws_router
 app.include_router(voice_ws_router, prefix="/api/v1")
+
+from app.api.routes.applications import router as applications_router
+app.include_router(applications_router, prefix="/api/v1")
+
+from app.api.routes.question_bank import router as question_bank_router
+app.include_router(question_bank_router, prefix="/api/v1")
+
+from app.api.routes.taxonomy import router as taxonomy_router
+app.include_router(taxonomy_router, prefix="/api/v1")
+
+from app.api.routes.interview_config import router as interview_config_router
+app.include_router(interview_config_router, prefix="/api/v1")

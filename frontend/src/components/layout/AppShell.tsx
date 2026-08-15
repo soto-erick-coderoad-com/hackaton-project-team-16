@@ -11,6 +11,8 @@ import {
   BarChart3,
   Mic,
   Settings,
+  BookOpen,
+  Tags,
 } from "lucide-react";
 import Link from "next/link";
 
@@ -87,6 +89,9 @@ export function AppShell({ children, requiredRoles }: AppShellProps) {
                   <NavLink href="/interviews" icon={FileText}>
                     Interviews
                   </NavLink>
+                  <NavLink href="/interviews/question-bank" icon={BookOpen}>
+                    Question Bank
+                  </NavLink>
                 </>
               )}
               {user.role === "admin" && (
@@ -96,6 +101,9 @@ export function AppShell({ children, requiredRoles }: AppShellProps) {
                   </NavLink>
                   <NavLink href="/admin/users" icon={Users}>
                     Users
+                  </NavLink>
+                  <NavLink href="/admin/taxonomy" icon={Tags}>
+                    Taxonomy
                   </NavLink>
                 </>
               )}

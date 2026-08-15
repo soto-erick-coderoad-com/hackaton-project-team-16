@@ -23,6 +23,8 @@ export default function NewInterviewPage() {
   const [step, setStep] = useState<Step>("title");
   const [title, setTitle] = useState("");
   const [numQuestions, setNumQuestions] = useState(10);
+  const [voiceGender, setVoiceGender] = useState("female");
+  const [minimumMatch, setMinimumMatch] = useState<number | null>(null);
   const [interviewId, setInterviewId] = useState<string | null>(null);
   const [jdMode, setJdMode] = useState<"url" | "file">("url");
   const [greenhouseUrl, setGreenhouseUrl] = useState("");
@@ -32,7 +34,23 @@ export default function NewInterviewPage() {
   const [error, setError] = useState("");
 
   const createMutation = useMutation({
-    mutationFn: () => api.createInterview(title, numQuestions),
+    mutationFn: async () => {
+      const data = await api.createInterview(title, numQuestions);
+      // Save interview configuration (voice, question distribution, etc.)
+      await api.upsertInterviewConfig(data.id, {
+        total_questions: numQuestions,
+        jd_question_percentage: 60,
+        cv_question_percentage: 40,
+        show_question_text: true,
+        voice_gender: voiceGender,
+        allow_candidate_voice_selection: false,
+        use_mandatory_questions: true,
+        reuse_approved_questions: true,
+        generate_only_when_needed: true,
+        minimum_match_percentage: minimumMatch,
+      });
+      return data;
+    },
     onSuccess: (data) => {
       setInterviewId(data.id);
       setStep("jd");
@@ -161,6 +179,54 @@ export default function NewInterviewPage() {
               <p className="text-xs text-slate-500 mt-1">
                 Default: 10 questions (~30 min). Range: 3–20.
               </p>
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-slate-300 mb-2">
+                Interviewer Voice
+              </label>
+              <div className="flex gap-3">
+                <button
+                  onClick={() => setVoiceGender("female")}
+                  className={`flex-1 p-3 rounded-lg border text-sm font-medium transition-colors ${
+                    voiceGender === "female"
+                      ? "bg-blue-500/10 border-blue-500/50 text-blue-400"
+                      : "bg-white/5 border-white/10 text-slate-400"
+                  }`}
+                >
+                  👩 Female
+                </button>
+                <button
+                  onClick={() => setVoiceGender("male")}
+                  className={`flex-1 p-3 rounded-lg border text-sm font-medium transition-colors ${
+                    voiceGender === "male"
+                      ? "bg-blue-500/10 border-blue-500/50 text-blue-400"
+                      : "bg-white/5 border-white/10 text-slate-400"
+                  }`}
+                >
+                  👨 Male
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-slate-300 mb-2">
+                Minimum Match Threshold (%)
+              </label>
+              <div className="flex items-center gap-4">
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={minimumMatch ?? ""}
+                  onChange={(e) => setMinimumMatch(e.target.value ? parseInt(e.target.value) : null)}
+                  placeholder="No minimum"
+                  className="w-32 bg-white/5 border border-white/10 rounded-lg px-4 py-2 text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500/50"
+                />
+                <span className="text-xs text-slate-500">
+                  Candidates below this score will be automatically rejected after CV analysis.
+                </span>
+              </div>
             </div>
 
             <Button

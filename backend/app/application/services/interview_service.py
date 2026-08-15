@@ -207,8 +207,28 @@ class InterviewService:
             "status": InterviewStatus.ANALYSIS_READY,
         })
 
+        # Check minimum match threshold - auto-reject if below
+        configuration = plan_data.get("_configuration", {})
+        minimum_match = configuration.get("minimum_match_percentage")
+        overall_match = skill_gap_data.get("overall_match_score", 100)
+        rejected = False
+
+        if minimum_match is not None and overall_match < minimum_match:
+            await self._repo.update(interview_id, {"status": InterviewStatus.FAILED})
+            rejected = True
+            logger.info(
+                "candidate_auto_rejected",
+                interview_id=str(interview_id),
+                overall_match=overall_match,
+                minimum_required=minimum_match,
+            )
+
         return {
-            "status": "analysis_ready",
+            "status": "rejected" if rejected else "analysis_ready",
+            "rejected": rejected,
+            "rejection_reason": f"Candidate match score ({overall_match}%) is below the minimum threshold ({minimum_match}%)." if rejected else None,
+            "overall_match_score": overall_match,
+            "minimum_match_percentage": minimum_match,
             "skill_gap_data": skill_gap_data,
             "candidate_profile": candidate_profile,
             "job_profile": job_profile,
@@ -241,16 +261,47 @@ class InterviewService:
         if stored_num and num_questions == 10:
             num_questions = stored_num
 
-        # Use InterviewPlanningAgent
-        from app.agents.interview_planning.agent import InterviewPlanningAgent
+        # Try enhanced planner first (uses question bank + taxonomy)
+        interview_plan = None
+        try:
+            from app.agents.interview_planning.enhanced_planner import EnhancedInterviewPlanner
+            from app.application.services.question_bank_service import QuestionBankService
+            from app.infrastructure.database.session import async_session_factory
 
-        agent = InterviewPlanningAgent(self._llm, self._obs)
-        interview_plan = await agent.generate_plan(
-            candidate_profile=candidate_profile,
-            job_profile=job_profile,
-            skill_gap_data=skill_gap_data,
-            num_questions=num_questions,
-        )
+            # Get interview configuration if available
+            configuration = plan_data.get("_configuration", {})
+
+            async with async_session_factory() as session:
+                qb_service = QuestionBankService(session, self._vector)
+                enhanced_planner = EnhancedInterviewPlanner(
+                    llm_provider=self._llm,
+                    observability=self._obs,
+                    vector_store=self._vector,
+                    question_bank_service=qb_service,
+                )
+                interview_plan = await enhanced_planner.generate_enhanced_plan(
+                    candidate_profile=candidate_profile,
+                    job_profile=job_profile,
+                    skill_gap_data=skill_gap_data,
+                    configuration=configuration,
+                    num_questions=num_questions,
+                )
+                await session.commit()
+        except Exception as e:
+            logger.warning("enhanced_planner_failed_falling_back", error=str(e))
+            interview_plan = None
+
+        # Fallback to base planner
+        if not interview_plan:
+            from app.agents.interview_planning.agent import InterviewPlanningAgent
+
+            agent = InterviewPlanningAgent(self._llm, self._obs)
+            interview_plan = await agent.generate_plan(
+                candidate_profile=candidate_profile,
+                job_profile=job_profile,
+                skill_gap_data=skill_gap_data,
+                num_questions=num_questions,
+            )
 
         # Preserve internal data and add plan
         interview_plan["_candidate_profile"] = candidate_profile

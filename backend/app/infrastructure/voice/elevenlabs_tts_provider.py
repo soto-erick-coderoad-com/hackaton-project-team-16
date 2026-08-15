@@ -28,12 +28,23 @@ class ElevenLabsTextToSpeechProvider(TextToSpeechProvider):
 
     Converts interview questions and AI responses into natural speech audio
     that the candidate hears during the voice interview.
+    Supports male/female voice gender preference via configurable voice IDs.
     """
 
     def __init__(self, settings: Settings):
         self._api_key = settings.elevenlabs_api_key
         self._timeout = 30.0
         self._default_voice_id = DEFAULT_VOICE_ID
+        self._voice_female_id = settings.voice_female_id
+        self._voice_male_id = settings.voice_male_id
+
+    def get_voice_id_for_gender(self, gender: str) -> str:
+        """Map voice gender preference to ElevenLabs voice ID."""
+        if gender and gender.lower() == "male":
+            return self._voice_male_id
+        elif gender and gender.lower() == "female":
+            return self._voice_female_id
+        return self._default_voice_id
 
     async def synthesize(self, text: str, voice_id: str | None = None) -> bytes:
         """Convert text to speech audio bytes.

@@ -109,6 +109,63 @@ async def update_interview(
     return {"status": "updated"}
 
 
+@router.post("/{interview_id}/reset")
+async def reset_interview(
+    interview_id: UUID,
+    current_user: RequireRecruiter,
+    target_status: str = "ready",
+    service: InterviewService = Depends(_get_service),
+) -> dict[str, Any]:
+    """Reset interview status (recruiter/admin only).
+
+    Allows a recruiter to reset an interview that was accidentally
+    completed or got stuck. Clears answers and state so the candidate
+    can restart.
+
+    Target statuses: ready, documents_uploaded, analysis_ready
+    """
+    interview = await service.get_interview(interview_id)
+    if interview is None:
+        raise HTTPException(status_code=404, detail="Interview not found")
+
+    valid_targets = {"ready", "documents_uploaded", "analysis_ready"}
+    if target_status not in valid_targets:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid target status. Must be one of: {', '.join(sorted(valid_targets))}",
+        )
+
+    from app.infrastructure.database.session import async_session_factory
+    from app.infrastructure.repositories.interview_repository import SQLAlchemyInterviewRepository
+    from sqlalchemy import text
+
+    async with async_session_factory() as session:
+        repo = SQLAlchemyInterviewRepository(session)
+
+        update_data: dict[str, Any] = {"status": target_status}
+
+        # If resetting to 'ready', clear the interview state so candidate restarts fresh
+        if target_status == "ready":
+            interview_plan = interview.get("interview_plan") or {}
+            questions = interview_plan.get("questions", [])
+            update_data["interview_state"] = {
+                "current_question_index": 0,
+                "total_questions": len(questions),
+                "answers": [],
+                "evaluated_skills": [],
+                "current_difficulty": "medium",
+            }
+            # Delete existing answers, evaluations, and report for a clean slate
+            await session.execute(text("DELETE FROM interview_reports WHERE interview_id = :id"), {"id": interview_id})
+            await session.execute(text("DELETE FROM evaluations WHERE interview_id = :id"), {"id": interview_id})
+            await session.execute(text("DELETE FROM interview_answers WHERE interview_id = :id"), {"id": interview_id})
+
+        await repo.update(interview_id, update_data)
+        await session.commit()
+
+    return {"status": "reset", "new_status": target_status}
+
+
 @router.delete("/{interview_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_interview(
     interview_id: UUID,
@@ -224,16 +281,56 @@ async def assign_candidate(
     candidate_email: str = "",
     candidate_name: str = "",
 ) -> dict[str, Any]:
-    """Assign a candidate to this interview by email. Creates the user if needed."""
+    """Assign a candidate to this interview by email. Creates the user if needed.
+
+    Returns 409 if the candidate already has an application for this role.
+    """
     from sqlalchemy import select
     from app.infrastructure.database.models import UserModel
     from app.infrastructure.database.session import async_session_factory
     from app.core.auth import hash_password
     from app.domain.enums import UserRole
+    from app.application.services.application_service import (
+        ApplicationService,
+        DuplicateApplicationError,
+    )
     import uuid as uuid_mod
 
     if not candidate_email:
         raise HTTPException(status_code=400, detail="Candidate email is required")
+
+    # Get interview to extract job profile for duplicate check
+    interview = await service.get_interview(interview_id)
+    if interview is None:
+        raise HTTPException(status_code=404, detail="Interview not found")
+
+    # Check for duplicate application using job profile
+    plan_data = interview.get("interview_plan") or {}
+    job_profile = plan_data.get("_job_profile", {})
+    job_title = job_profile.get("title", interview.get("title", ""))
+
+    if job_title:
+        async with async_session_factory() as session:
+            app_service = ApplicationService(session)
+            try:
+                await app_service.create_application(
+                    candidate_email=candidate_email,
+                    canonical_role=job_title,
+                    interview_id=interview_id,
+                    seniority=job_profile.get("seniority"),
+                    job_id=job_profile.get("source_url"),
+                    company_id=job_profile.get("company"),
+                )
+                await session.commit()
+            except DuplicateApplicationError as e:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail={
+                        "error": "DUPLICATE_APPLICATION",
+                        "message": "This candidate already has an application for this role. Duplicate applications are not allowed.",
+                        "existing_application_id": str(e.existing_application_id) if e.existing_application_id else None,
+                    },
+                )
 
     # Find or create candidate user
     async with async_session_factory() as session:

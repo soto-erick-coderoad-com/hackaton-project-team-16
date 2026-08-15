@@ -11,6 +11,7 @@ import {
   ClipboardList,
   BarChart3,
   Loader2,
+  RotateCcw,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -42,6 +43,11 @@ export default function InterviewDetailPage() {
 
   const planMutation = useMutation({
     mutationFn: () => api.generatePlan(interviewId),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["interview", interviewId] }),
+  });
+
+  const resetMutation = useMutation({
+    mutationFn: (targetStatus: string) => api.resetInterview(interviewId, targetStatus),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["interview", interviewId] }),
   });
 
@@ -134,6 +140,20 @@ export default function InterviewDetailPage() {
                   View Report
                 </Button>
               </Link>
+            )}
+            {(status === "in_progress" || status === "completed" || status === "evaluating" || status === "report_ready" || status === "failed") && (
+              <Button
+                variant="outline"
+                onClick={() => {
+                  if (confirm("Reset this interview? The candidate will be able to start fresh. All answers and evaluations will be deleted.")) {
+                    resetMutation.mutate("ready");
+                  }
+                }}
+                disabled={resetMutation.isPending}
+              >
+                {resetMutation.isPending ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <RotateCcw className="h-4 w-4 mr-2" />}
+                Reset Interview
+              </Button>
             )}
           </div>
         </div>

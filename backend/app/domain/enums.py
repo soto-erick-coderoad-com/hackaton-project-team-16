@@ -46,11 +46,16 @@ class InterviewAction(str, Enum):
 
 class QuestionCategory(str, Enum):
     INTRODUCTION = "introduction"
+    TECHNICAL = "technical"
     TECHNICAL_FUNDAMENTALS = "technical_fundamentals"
     EXPERIENCE_VALIDATION = "experience_validation"
     PROBLEM_SOLVING = "problem_solving"
     ARCHITECTURE_DESIGN = "architecture_design"
     SKILL_GAP_VALIDATION = "skill_gap_validation"
+    BEHAVIORAL = "behavioral"
+    LEADERSHIP = "leadership"
+    CULTURAL_FIT = "cultural_fit"
+    COMMUNICATION = "communication"
     CLOSING = "closing"
 
 
@@ -59,6 +64,35 @@ class QuestionDifficulty(str, Enum):
     MEDIUM = "medium"
     HARD = "hard"
     EXPERT = "expert"
+
+
+class QuestionSource(str, Enum):
+    """Where a question originated from."""
+    MANDATORY = "mandatory"
+    QUESTION_BANK = "question_bank"
+    POSITIVE_FEEDBACK = "positive_feedback"
+    JOB_DESCRIPTION = "job_description"
+    CANDIDATE_CV = "candidate_cv"
+    JOB_AND_CV = "job_and_cv"
+    BEHAVIORAL = "behavioral"
+    LEADERSHIP = "leadership"
+    CULTURAL_FIT = "cultural_fit"
+    GENERATED = "generated"
+
+
+class ApplicationStatus(str, Enum):
+    """Status of a candidate application."""
+    APPLIED = "applied"
+    IN_PROGRESS = "in_progress"
+    COMPLETED = "completed"
+    WITHDRAWN = "withdrawn"
+    REJECTED = "rejected"
+
+
+class VoiceGender(str, Enum):
+    """Voice gender preference for interviews."""
+    MALE = "male"
+    FEMALE = "female"
 
 
 class HiringRecommendation(str, Enum):

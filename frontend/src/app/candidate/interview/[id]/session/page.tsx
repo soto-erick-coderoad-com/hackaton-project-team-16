@@ -29,6 +29,7 @@ export default function CandidateVoiceSession() {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isRecording, setIsRecording] = useState(false);
   const [error, setError] = useState("");
+  const [showQuestionText, setShowQuestionText] = useState(true);
 
   const wsRef = useRef<WebSocket | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -42,6 +43,19 @@ export default function CandidateVoiceSession() {
       router.push("/login");
       return;
     }
+
+    // Fetch interview config to check show_question_text
+    fetch(
+      `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"}/api/v1/interview-config/${interviewId}`,
+      { headers: { Authorization: `Bearer ${token}` } }
+    )
+      .then((res) => res.ok ? res.json() : null)
+      .then((config) => {
+        if (config && config.show_question_text !== undefined) {
+          setShowQuestionText(config.show_question_text);
+        }
+      })
+      .catch(() => {}); // Gracefully ignore — default to showing text
 
     const wsUrl = api.getVoiceWebSocketUrl(interviewId);
     const ws = new WebSocket(wsUrl);
@@ -313,7 +327,21 @@ export default function CandidateVoiceSession() {
               <div className="text-xs text-slate-400 mb-1 font-medium">
                 {entry.role === "interviewer" ? "AI Interviewer" : "You"}
               </div>
-              <p className="text-sm text-slate-200">{entry.text}</p>
+              {entry.role === "interviewer" && !showQuestionText ? (
+                <p className="text-sm text-slate-400 italic">🔊 Listen to the question</p>
+              ) : entry.role === "interviewer" ? (
+                <p
+                  className="text-sm text-slate-200"
+                  style={{ userSelect: "none", WebkitUserSelect: "none" }}
+                  onCopy={(e) => e.preventDefault()}
+                  onCut={(e) => e.preventDefault()}
+                  onContextMenu={(e) => e.preventDefault()}
+                >
+                  {entry.text}
+                </p>
+              ) : (
+                <p className="text-sm text-slate-200">{entry.text}</p>
+              )}
             </div>
           ))}
         </div>
