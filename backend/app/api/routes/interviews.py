@@ -182,7 +182,10 @@ async def delete_interview(
     from sqlalchemy import text
 
     async with async_session_factory() as session:
-        # Delete in order due to foreign keys
+        # Delete all referencing tables in order (foreign keys)
+        await session.execute(text("DELETE FROM question_feedback WHERE interview_id = :id"), {"id": interview_id})
+        await session.execute(text("DELETE FROM interview_configurations WHERE interview_id = :id"), {"id": interview_id})
+        await session.execute(text("DELETE FROM candidate_applications WHERE interview_id = :id"), {"id": interview_id})
         await session.execute(text("DELETE FROM interview_reports WHERE interview_id = :id"), {"id": interview_id})
         await session.execute(text("DELETE FROM evaluations WHERE interview_id = :id"), {"id": interview_id})
         await session.execute(text("DELETE FROM interview_answers WHERE interview_id = :id"), {"id": interview_id})

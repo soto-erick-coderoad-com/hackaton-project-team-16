@@ -56,6 +56,7 @@ class AdaptiveInterviewAgent:
         total = len(planned_questions)
         evaluated_skills = interview_state.get("evaluated_skills", [])
         current_difficulty = interview_state.get("current_difficulty", "medium")
+        follow_up_count = interview_state.get("follow_up_count", 0)
 
         # Calculate remaining skills
         covered_skills = set(evaluated_skills)
@@ -100,6 +101,7 @@ class AdaptiveInterviewAgent:
             total_questions=total,
             planned_questions=planned_questions,
             current_difficulty=current_difficulty,
+            follow_up_count=follow_up_count,
         )
 
         logger.info(
@@ -119,11 +121,12 @@ class AdaptiveInterviewAgent:
         total_questions: int,
         planned_questions: list[dict[str, Any]],
         current_difficulty: str,
+        follow_up_count: int = 0,
     ) -> InterviewDecision:
         """Convert the LLM evaluation into a concrete interview decision.
 
         Applies logic to ensure the interview stays on track:
-        - Don't ask too many follow-ups in a row
+        - Maximum 1 follow-up per question (2 total exchanges), then move on
         - Ensure all priority skills get covered
         - Respect time constraints (don't go over planned questions)
         """
@@ -137,7 +140,11 @@ class AdaptiveInterviewAgent:
                 reasoning="All planned questions have been covered.",
             )
 
-        # Handle follow-up
+        # HARD LIMIT: max 1 follow-up per question, then always move on
+        if follow_up_count >= 1 and action == "ask_follow_up":
+            action = "move_to_next_topic"
+
+        # Handle follow-up (only if under the limit)
         if action == "ask_follow_up" and evaluation.follow_up_question:
             return InterviewDecision(
                 action="ask_follow_up",

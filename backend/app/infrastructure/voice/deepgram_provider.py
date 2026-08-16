@@ -54,6 +54,7 @@ class DeepgramSpeechToTextProvider(SpeechToTextProvider):
                         "punctuate": "true",
                         "diarize": "false",
                         "utterances": "false",
+                        "detect_language": "false",
                     },
                     content=audio_data,
                 )

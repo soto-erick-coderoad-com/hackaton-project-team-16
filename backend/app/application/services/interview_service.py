@@ -457,6 +457,12 @@ class InterviewService:
             "custom_question": decision.custom_question,
         }
 
+        # Track follow-up count: reset on move, increment on follow-up
+        if decision.action in ("move_to_next_topic", "increase_difficulty", "decrease_difficulty", "end_interview"):
+            interview_state["follow_up_count"] = 0
+        elif decision.action == "ask_follow_up":
+            interview_state["follow_up_count"] = interview_state.get("follow_up_count", 0) + 1
+
         await self._repo.update(interview_id, {"interview_state": interview_state})
 
         return {

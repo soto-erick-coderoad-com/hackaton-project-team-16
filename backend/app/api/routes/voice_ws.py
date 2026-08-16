@@ -124,7 +124,7 @@ class VoiceInterviewSession:
             return None
 
         try:
-            transcript = await self.stt.transcribe(audio_data, "audio/webm")
+            transcript = await self.stt.transcribe(audio_data, "audio/webm;codecs=opus")
             return transcript if transcript.strip() else None
         except Exception as e:
             logger.error("stt_error", error=str(e))
@@ -163,12 +163,16 @@ class VoiceInterviewSession:
         response_text = ""
         is_complete = False
 
-        if decision.action.value == "end_interview":
+        # Handle action as either enum or plain string
+        action_value = decision.action.value if hasattr(decision.action, 'value') else str(decision.action)
+
+        if action_value == "end_interview":
             response_text = "Thank you for your detailed answers. That concludes our interview. We appreciate your time."
             is_complete = True
-        elif decision.follow_up_question:
-            response_text = decision.follow_up_question
-        elif decision.action.value in ("move_to_next_topic", "increase_difficulty", "decrease_difficulty"):
+        elif decision.custom_question:
+            # Strip any leading commentary/validation the LLM may have added
+            response_text = self._strip_commentary(decision.custom_question)
+        elif action_value in ("move_to_next_topic", "increase_difficulty", "decrease_difficulty"):
             next_idx = current_idx + 1
             if next_idx < len(questions):
                 response_text = questions[next_idx].get("question", "")
@@ -176,14 +180,38 @@ class VoiceInterviewSession:
                 response_text = "That covers all the areas I wanted to discuss. Thank you for your time."
                 is_complete = True
         else:
-            response_text = decision.follow_up_question or "Could you elaborate on that?"
+            response_text = self._strip_commentary(decision.custom_question) if decision.custom_question else "Could you elaborate on that?"
 
         return {
             "text": response_text,
             "is_complete": is_complete,
-            "action": decision.action.value,
+            "action": action_value,
             "decision": decision,
         }
+
+    @staticmethod
+    def _strip_commentary(text: str) -> str:
+        """Remove any leading validation/commentary before the actual question.
+
+        The LLM sometimes prepends things like "That's a good example." or
+        "Interesting approach." before the follow-up question. Strip those.
+        """
+        import re
+
+        # Common commentary patterns the LLM adds before questions
+        commentary_patterns = [
+            r"^(That's|That is)\s+(a\s+)?(good|great|excellent|interesting|solid|nice|fair|decent)[\w\s,]*\.\s*",
+            r"^(Good|Great|Excellent|Interesting|Nice|Solid)\s+(answer|point|example|response|explanation)[\w\s,]*\.\s*",
+            r"^(I see|I understand|Understood|Got it|Okay|OK|Alright|Right)[\w\s,]*\.\s*",
+            r"^(Thank you|Thanks)\s+(for\s+)?(that|sharing|explaining)[\w\s,]*\.\s*",
+            r"^Let me\s+(dig|dive|go)\s+deeper[:\.\s]*",
+        ]
+
+        result = text
+        for pattern in commentary_patterns:
+            result = re.sub(pattern, "", result, flags=re.IGNORECASE)
+
+        return result.strip() or text
 
     async def save_answer_and_advance(self, transcript: str, response: dict) -> None:
         """Persist the answer and update interview state."""
@@ -210,9 +238,13 @@ class VoiceInterviewSession:
         action = response.get("action", "")
         if action in ("move_to_next_topic", "increase_difficulty", "decrease_difficulty", "end_interview"):
             interview_state["current_question_index"] = current_idx + 1
+            interview_state["follow_up_count"] = 0  # Reset follow-up counter for new question
             answers = interview_state.get("answers", [])
             answers.append({"question_id": question_id, "answer_text": transcript})
             interview_state["answers"] = answers
+        elif action == "ask_follow_up":
+            # Increment follow-up counter for current question
+            interview_state["follow_up_count"] = interview_state.get("follow_up_count", 0) + 1
 
         # Update status if complete
         if response.get("is_complete"):

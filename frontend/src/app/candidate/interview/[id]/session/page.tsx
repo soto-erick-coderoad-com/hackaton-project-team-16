@@ -6,8 +6,9 @@ import { useAuth } from "@/contexts/AuthContext";
 import { api } from "@/lib/api";
 import { getStoredToken } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
-import { Progress } from "@/components/ui/progress";
-import { Mic, MicOff, Phone, PhoneOff, Volume2 } from "lucide-react";
+import { Mic, MicOff, Phone, PhoneOff } from "lucide-react";
+import { AIOrb } from "@/components/voice/AIOrb";
+import { ProgressiveText } from "@/components/voice/ProgressiveText";
 
 type SessionStatus = "connecting" | "ready" | "listening" | "processing" | "speaking" | "complete" | "error";
 
@@ -30,11 +31,13 @@ export default function CandidateVoiceSession() {
   const [isRecording, setIsRecording] = useState(false);
   const [error, setError] = useState("");
   const [showQuestionText, setShowQuestionText] = useState(true);
+  const [currentAIText, setCurrentAIText] = useState("");
+  const [isAudioPlaying, setIsAudioPlaying] = useState(false);
+  const [isCallActive, setIsCallActive] = useState(false);
 
   const wsRef = useRef<WebSocket | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
-  const audioContextRef = useRef<AudioContext | null>(null);
 
   // Connect WebSocket
   useEffect(() => {
@@ -44,7 +47,7 @@ export default function CandidateVoiceSession() {
       return;
     }
 
-    // Fetch interview config to check show_question_text
+    // Fetch interview config
     fetch(
       `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"}/api/v1/interview-config/${interviewId}`,
       { headers: { Authorization: `Bearer ${token}` } }
@@ -55,14 +58,13 @@ export default function CandidateVoiceSession() {
           setShowQuestionText(config.show_question_text);
         }
       })
-      .catch(() => {}); // Gracefully ignore — default to showing text
+      .catch(() => {});
 
     const wsUrl = api.getVoiceWebSocketUrl(interviewId);
     const ws = new WebSocket(wsUrl);
     wsRef.current = ws;
 
     ws.onopen = () => {
-      // Send auth message
       ws.send(JSON.stringify({ type: "auth", token }));
     };
 
@@ -83,7 +85,6 @@ export default function CandidateVoiceSession() {
       } else if (event.code === 4003) {
         setError("Access denied to this interview.");
       } else if (event.code !== 1000 && status !== "complete") {
-        // Only show error if it wasn't a normal close and we're not already complete
         setError("Connection closed unexpectedly.");
       }
     };
@@ -99,9 +100,11 @@ export default function CandidateVoiceSession() {
       case "session_start":
         setStatus("speaking");
         setError("");
+        setIsCallActive(true);
         setProgress(msg.progress || 0);
         setTotalQuestions(msg.total_questions || 0);
         if (msg.question) {
+          setCurrentAIText(msg.question);
           setTranscript((prev) => [
             ...prev,
             { role: "interviewer", text: msg.question },
@@ -110,18 +113,19 @@ export default function CandidateVoiceSession() {
         break;
 
       case "audio":
-        // Play received audio
         playAudio(msg.data, msg.format || "audio/mpeg");
         break;
 
       case "listening":
         setStatus("ready");
+        setCurrentAIText("");
         if (msg.progress !== undefined) setProgress(msg.progress);
         if (msg.current_index !== undefined) setCurrentIndex(msg.current_index);
         break;
 
       case "processing":
         setStatus("processing");
+        setCurrentAIText("");
         break;
 
       case "transcript":
@@ -135,6 +139,7 @@ export default function CandidateVoiceSession() {
 
       case "response":
         setStatus("speaking");
+        setCurrentAIText(msg.text);
         setTranscript((prev) => [
           ...prev,
           { role: "interviewer", text: msg.text },
@@ -143,6 +148,8 @@ export default function CandidateVoiceSession() {
 
       case "interview_complete":
         setStatus("complete");
+        setCurrentAIText("");
+        setIsCallActive(false);
         break;
 
       case "error":
@@ -166,10 +173,15 @@ export default function CandidateVoiceSession() {
       const url = URL.createObjectURL(blob);
       const audio = new Audio(url);
 
+      // Only start revealing text when audio actually begins playing
+      audio.onplay = () => {
+        setIsAudioPlaying(true);
+      };
+
       audio.onended = () => {
         URL.revokeObjectURL(url);
+        setIsAudioPlaying(false);
         setStatus("ready");
-        // Auto-start recording after AI finishes speaking
         setTimeout(() => {
           startRecordingRef.current();
         }, 500);
@@ -178,11 +190,13 @@ export default function CandidateVoiceSession() {
       setStatus("speaking");
       await audio.play();
     } catch (e) {
-      // If audio playback fails, just move to ready state and auto-record
-      setStatus("ready");
+      // If audio fails, reveal text immediately and move to ready
+      setIsAudioPlaying(true);
       setTimeout(() => {
+        setIsAudioPlaying(false);
+        setStatus("ready");
         startRecordingRef.current();
-      }, 500);
+      }, 2000);
     }
   }, []);
 
@@ -206,11 +220,9 @@ export default function CandidateVoiceSession() {
       mediaRecorder.onstop = async () => {
         stream.getTracks().forEach((track) => track.stop());
 
-        // Build the complete audio blob from all chunks
         const blob = new Blob(audioChunksRef.current, { type: mediaRecorder.mimeType });
 
         if (blob.size < 1000) {
-          // Too short — ignore
           setIsRecording(false);
           setStatus("ready");
           return;
@@ -224,7 +236,6 @@ export default function CandidateVoiceSession() {
         }
         const base64 = btoa(binary);
 
-        // Send audio to backend
         const ws = wsRef.current;
         if (ws && ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({ type: "audio", data: base64 }));
@@ -236,7 +247,7 @@ export default function CandidateVoiceSession() {
       };
 
       mediaRecorderRef.current = mediaRecorder;
-      mediaRecorder.start(1000); // Collect chunks every 1s
+      mediaRecorder.start(1000);
       setIsRecording(true);
       setStatus("listening");
       setError("");
@@ -245,17 +256,15 @@ export default function CandidateVoiceSession() {
     }
   }, []);
 
-  // Keep ref in sync
   startRecordingRef.current = startRecording;
 
   const stopRecording = useCallback(() => {
     const mediaRecorder = mediaRecorderRef.current;
     if (mediaRecorder && mediaRecorder.state !== "inactive") {
-      mediaRecorder.stop(); // This triggers onstop which handles everything
+      mediaRecorder.stop();
     }
   }, []);
 
-  // Toggle recording on click
   const toggleRecording = useCallback(() => {
     if (isRecording) {
       stopRecording();
@@ -269,177 +278,194 @@ export default function CandidateVoiceSession() {
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ type: "end_interview" }));
     }
+    setIsCallActive(false);
   }, []);
 
-  // Calculate progress percentage
+  // Map session status to orb state
+  const orbState = status === "speaking"
+    ? "speaking"
+    : status === "listening" || isRecording
+    ? "listening"
+    : status === "processing"
+    ? "processing"
+    : "idle";
+
   const progressPercent = totalQuestions > 0 ? (currentIndex / totalQuestions) * 100 : 0;
 
+  // Get the latest candidate transcript entry for display
+  const lastCandidateText = transcript.filter(t => t.role === "candidate").slice(-1)[0]?.text || "";
+
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 flex flex-col">
-      {/* Header */}
-      <header className="border-b border-white/10 p-4">
-        <div className="max-w-2xl mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Volume2 className="w-5 h-5 text-blue-400" />
-            <h1 className="font-semibold text-white">AI Technical Interview</h1>
-          </div>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={endInterview}
-            className="border-red-500/50 text-red-400 hover:bg-red-500/10"
-          >
-            <PhoneOff className="w-4 h-4 mr-1" />
-            End
-          </Button>
-        </div>
-      </header>
+    <div className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 flex flex-col items-center justify-between relative overflow-hidden">
+      {/* Subtle diagonal lines background */}
+      <div
+        className="absolute inset-0 opacity-[0.03]"
+        style={{
+          backgroundImage: "repeating-linear-gradient(45deg, transparent, transparent 10px, rgba(255,255,255,0.5) 10px, rgba(255,255,255,0.5) 11px)",
+        }}
+      />
 
-      {/* Main content */}
-      <div className="flex-1 max-w-2xl mx-auto w-full p-4 flex flex-col">
-        {/* Progress */}
-        <div className="mb-6">
-          <div className="flex justify-between text-xs text-slate-400 mb-2">
-            <span>
-              Question {currentIndex + 1} of {totalQuestions || "?"}
+      {/* Top bar - minimal */}
+      <header className="w-full p-4 relative z-10">
+        <div className="max-w-lg mx-auto flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className={`w-2 h-2 rounded-full ${isCallActive ? "bg-green-400 animate-pulse" : "bg-slate-500"}`} />
+            <span className="text-sm text-slate-400 font-medium">
+              {isCallActive
+                ? `Question ${currentIndex + 1} of ${totalQuestions || "..."}`
+                : status === "complete" ? "Interview Complete" : "Connecting..."}
             </span>
-            <span>{Math.round(progressPercent)}% complete</span>
           </div>
-          <Progress value={progressPercent} className="h-1.5" />
-        </div>
-
-        {/* Status indicator */}
-        <div className="text-center mb-6">
-          <StatusIndicator status={status} />
-        </div>
-
-        {/* Transcript */}
-        <div className="flex-1 overflow-y-auto space-y-4 mb-6 min-h-[200px]">
-          {transcript.map((entry, i) => (
-            <div
-              key={i}
-              className={`p-4 rounded-xl ${
-                entry.role === "interviewer"
-                  ? "bg-blue-500/10 border border-blue-500/20 mr-8"
-                  : "bg-green-500/10 border border-green-500/20 ml-8"
-              }`}
-            >
-              <div className="text-xs text-slate-400 mb-1 font-medium">
-                {entry.role === "interviewer" ? "AI Interviewer" : "You"}
-              </div>
-              {entry.role === "interviewer" && !showQuestionText ? (
-                <p className="text-sm text-slate-400 italic">🔊 Listen to the question</p>
-              ) : entry.role === "interviewer" ? (
-                <p
-                  className="text-sm text-slate-200"
-                  style={{ userSelect: "none", WebkitUserSelect: "none" }}
-                  onCopy={(e) => e.preventDefault()}
-                  onCut={(e) => e.preventDefault()}
-                  onContextMenu={(e) => e.preventDefault()}
-                >
-                  {entry.text}
-                </p>
-              ) : (
-                <p className="text-sm text-slate-200">{entry.text}</p>
-              )}
-            </div>
-          ))}
-        </div>
-
-        {/* Error message */}
-        {error && (
-          <div className="mb-4 p-3 bg-red-500/10 border border-red-500/20 rounded-lg text-red-400 text-sm text-center">
-            {error}
-          </div>
-        )}
-
-        {/* Controls */}
-        <div className="flex justify-center pb-4">
-          {status === "complete" ? (
-            <div className="text-center">
-              <p className="text-green-400 font-medium mb-2">
-                Interview Complete
-              </p>
-              <p className="text-slate-400 text-sm">
-                Thank you! Your responses are being evaluated.
-              </p>
-              <Button
-                className="mt-4"
-                onClick={() => router.push("/candidate")}
-              >
-                Return to Dashboard
-              </Button>
-            </div>
-          ) : status === "error" ? (
-            <Button onClick={() => window.location.reload()}>
-              Reconnect
-            </Button>
-          ) : (
+          {isCallActive && (
             <button
-              onClick={toggleRecording}
-              disabled={status === "processing" || status === "speaking" || status === "connecting"}
-              className={`w-20 h-20 rounded-full flex items-center justify-center transition-all ${
-                isRecording
-                  ? "bg-red-500 scale-110 animate-pulse"
-                  : status === "ready"
-                  ? "bg-blue-600 hover:bg-blue-700 hover:scale-105"
-                  : "bg-slate-700 cursor-not-allowed"
-              }`}
+              onClick={endInterview}
+              className="text-xs text-red-400 hover:text-red-300 transition-colors"
             >
-              {isRecording ? (
-                <MicOff className="w-8 h-8 text-white" />
-              ) : (
-                <Mic className="w-8 h-8 text-white" />
-              )}
+              End Interview
             </button>
           )}
         </div>
+      </header>
 
-        {status === "ready" && !isRecording && (
-          <p className="text-center text-slate-400 text-xs">
-            Click to start speaking, click again to send
-          </p>
+      {/* Center - Orb + Text */}
+      <main className="flex-1 flex flex-col items-center justify-center relative z-10 w-full max-w-lg px-6">
+        {status === "complete" ? (
+          <div className="text-center space-y-6">
+            <div className="w-20 h-20 mx-auto rounded-full bg-green-500/20 border border-green-500/30 flex items-center justify-center">
+              <svg className="w-10 h-10 text-green-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+              </svg>
+            </div>
+            <div>
+              <h2 className="text-xl font-semibold text-white mb-2">Interview Complete</h2>
+              <p className="text-slate-400 text-sm">
+                Thank you for your time. Your responses are being evaluated.
+              </p>
+            </div>
+            <Button
+              onClick={() => router.push("/candidate")}
+              className="bg-blue-600 hover:bg-blue-700"
+            >
+              Return to Dashboard
+            </Button>
+          </div>
+        ) : (
+          <>
+            {/* The AI Orb */}
+            <div className="mb-8">
+              <AIOrb state={orbState} size={260} />
+            </div>
+
+            {/* Progressive text caption - synced with audio playback */}
+            {showQuestionText && currentAIText && status === "speaking" && (
+              <div className="w-full min-h-[80px] flex items-center justify-center">
+                <ProgressiveText
+                  text={currentAIText}
+                  isRevealing={isAudioPlaying}
+                  speed={100}
+                  className="px-4"
+                />
+              </div>
+            )}
+
+            {/* Status text when not speaking */}
+            {status === "ready" && !isRecording && (
+              <p className="text-slate-400 text-sm text-center mt-4">
+                Your turn — tap the mic to respond
+              </p>
+            )}
+            {isRecording && (
+              <p className="text-red-400 text-sm text-center mt-4 animate-pulse">
+                Listening... tap again when you&apos;re done
+              </p>
+            )}
+            {status === "processing" && (
+              <p className="text-yellow-400 text-sm text-center mt-4">
+                Processing your answer...
+              </p>
+            )}
+            {status === "connecting" && (
+              <p className="text-slate-400 text-sm text-center mt-4">
+                Setting up your session...
+              </p>
+            )}
+
+            {/* Last candidate answer (subtle) */}
+            {lastCandidateText && status !== "speaking" && (
+              <div className="mt-6 w-full max-w-sm">
+                <p className="text-xs text-slate-500 text-center truncate">
+                  You said: &ldquo;{lastCandidateText.slice(0, 80)}{lastCandidateText.length > 80 ? "..." : ""}&rdquo;
+                </p>
+              </div>
+            )}
+          </>
         )}
-        {isRecording && (
-          <p className="text-center text-red-400 text-xs">
-            Recording... Click to stop and send your answer
-          </p>
+
+        {/* Error */}
+        {error && (
+          <div className="mt-4 p-3 bg-red-500/10 border border-red-500/20 rounded-lg text-red-400 text-sm text-center max-w-sm">
+            {error}
+            <button
+              onClick={() => window.location.reload()}
+              className="block mx-auto mt-2 text-xs underline text-red-300"
+            >
+              Reconnect
+            </button>
+          </div>
         )}
-        {status === "speaking" && (
-          <p className="text-center text-blue-400 text-xs">
-            Listening to AI... Recording starts automatically after
-          </p>
-        )}
-      </div>
-    </div>
-  );
-}
+      </main>
 
-function StatusIndicator({ status }: { status: SessionStatus }) {
-  const configs: Record<SessionStatus, { label: string; color: string }> = {
-    connecting: { label: "Connecting...", color: "text-yellow-400" },
-    ready: { label: "Listening", color: "text-green-400" },
-    listening: { label: "Recording...", color: "text-red-400" },
-    processing: { label: "Processing...", color: "text-yellow-400" },
-    speaking: { label: "AI Speaking", color: "text-blue-400" },
-    complete: { label: "Complete", color: "text-green-400" },
-    error: { label: "Error", color: "text-red-400" },
-  };
+      {/* Bottom - Call controls */}
+      <footer className="w-full p-8 relative z-10">
+        <div className="flex items-center justify-center gap-6">
+          {/* Progress arc (subtle) */}
+          {isCallActive && (
+            <div className="absolute bottom-24 left-1/2 -translate-x-1/2">
+              <div className="flex gap-1">
+                {Array.from({ length: totalQuestions || 5 }).map((_, i) => (
+                  <div
+                    key={i}
+                    className={`w-1.5 h-1.5 rounded-full transition-all ${
+                      i < currentIndex ? "bg-blue-400" : i === currentIndex ? "bg-blue-400 scale-125" : "bg-slate-600"
+                    }`}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
 
-  const config = configs[status];
+          {/* Mic button */}
+          {status !== "complete" && status !== "error" && (
+            <button
+              onClick={toggleRecording}
+              disabled={status === "processing" || status === "speaking" || status === "connecting"}
+              className={`w-16 h-16 rounded-full flex items-center justify-center transition-all duration-300 ${
+                isRecording
+                  ? "bg-red-500 scale-110 shadow-[0_0_30px_rgba(239,68,68,0.4)]"
+                  : status === "ready"
+                  ? "bg-blue-600 hover:bg-blue-500 hover:scale-105 shadow-[0_0_20px_rgba(59,130,246,0.3)]"
+                  : "bg-slate-700/50 cursor-not-allowed"
+              }`}
+            >
+              {isRecording ? (
+                <MicOff className="w-6 h-6 text-white" />
+              ) : (
+                <Mic className="w-6 h-6 text-white" />
+              )}
+            </button>
+          )}
 
-  return (
-    <div className="flex items-center justify-center gap-2">
-      <div
-        className={`w-2 h-2 rounded-full ${
-          status === "listening" || status === "speaking"
-            ? "animate-pulse"
-            : ""
-        } ${config.color.replace("text-", "bg-")}`}
-      />
-      <span className={`text-sm font-medium ${config.color}`}>
-        {config.label}
-      </span>
+          {/* End call button */}
+          {isCallActive && (
+            <button
+              onClick={endInterview}
+              className="w-12 h-12 rounded-full bg-red-600/80 hover:bg-red-600 flex items-center justify-center transition-all hover:scale-105"
+            >
+              <PhoneOff className="w-5 h-5 text-white" />
+            </button>
+          )}
+        </div>
+      </footer>
     </div>
   );
 }
