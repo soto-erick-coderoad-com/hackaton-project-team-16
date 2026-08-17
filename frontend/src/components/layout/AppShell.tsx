@@ -13,6 +13,7 @@ import {
   Settings,
   BookOpen,
   Tags,
+  LayoutTemplate,
 } from "lucide-react";
 import Link from "next/link";
 
@@ -91,6 +92,9 @@ export function AppShell({ children, requiredRoles }: AppShellProps) {
                   </NavLink>
                   <NavLink href="/interviews/question-bank" icon={BookOpen}>
                     Question Bank
+                  </NavLink>
+                  <NavLink href="/interviews/templates" icon={LayoutTemplate}>
+                    Templates
                   </NavLink>
                 </>
               )}

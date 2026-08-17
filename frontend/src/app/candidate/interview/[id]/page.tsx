@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 
-type InterviewStep = "loading" | "view_job" | "upload_cv" | "preparing" | "ready" | "in_progress" | "completed";
+type InterviewStep = "loading" | "view_job" | "upload_cv" | "preparing" | "ready" | "in_progress" | "completed" | "rejected";
 
 export default function CandidateInterviewPage() {
   const params = useParams();
@@ -89,6 +89,8 @@ export default function CandidateInterviewPage() {
         setCurrentStep("in_progress");
       } else if (status === "completed" || status === "evaluating" || status === "report_ready") {
         setCurrentStep("completed");
+      } else if (status === "failed") {
+        setCurrentStep("rejected");
       } else {
         setCurrentStep("view_job");
       }
@@ -401,6 +403,32 @@ export default function CandidateInterviewPage() {
               </p>
               <Button
                 className="mt-6"
+                onClick={() => router.push("/candidate")}
+              >
+                Back to Dashboard
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {/* Rejected - below minimum match */}
+        {currentStep === "rejected" && (
+          <div className="text-center py-12">
+            <div className="bg-white/5 border border-red-500/20 rounded-xl p-8">
+              <div className="w-12 h-12 rounded-full bg-red-500/10 flex items-center justify-center mx-auto mb-4">
+                <svg className="w-6 h-6 text-red-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </div>
+              <h2 className="text-xl font-semibold mb-2">Application Not Proceeding</h2>
+              <p className="text-slate-400 text-sm">
+                Based on the initial profile assessment, your background does not meet
+                the minimum requirements for this position at this time. Thank you for
+                your interest.
+              </p>
+              <Button
+                className="mt-6"
+                variant="outline"
                 onClick={() => router.push("/candidate")}
               >
                 Back to Dashboard

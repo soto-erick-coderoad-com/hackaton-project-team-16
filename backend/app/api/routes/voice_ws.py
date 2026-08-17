@@ -478,6 +478,20 @@ async def voice_interview_websocket(
                             "message": "Interview completed. Thank you!",
                         })
                         session.is_active = False
+
+                        # Auto-trigger report generation in background
+                        try:
+                            from app.application.services.interview_service import InterviewService
+                            from app.infrastructure.document.pdf_parser import PDFDocumentParser
+                            from app.infrastructure.vector_store.chroma_provider import ChromaVectorStore
+
+                            service = InterviewService(repo, llm, PDFDocumentParser(), obs, ChromaVectorStore(settings))
+                            await service.complete_interview(interview_id)
+                            await db_session.commit()
+                        except Exception as e:
+                            logger.warning("auto_report_generation_failed", error=str(e))
+                            await repo.update(interview_id, {"status": InterviewStatus.COMPLETED})
+                            await db_session.commit()
                     else:
                         # Synthesize response audio
                         try:

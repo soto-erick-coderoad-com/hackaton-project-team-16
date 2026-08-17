@@ -40,6 +40,9 @@ export default function InterviewsPage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState("");
   const [collapsedPositions, setCollapsedPositions] = useState<Set<string>>(new Set());
+  const [addingToPosition, setAddingToPosition] = useState<string | null>(null);
+  const [candidateEmail, setCandidateEmail] = useState("");
+  const [candidateName, setCandidateName] = useState("");
 
   const { data: interviews, isLoading } = useQuery({
     queryKey: ["interviews"],
@@ -82,6 +85,30 @@ export default function InterviewsPage() {
       setEditingId(null);
     },
   });
+
+  const addCandidateMutation = useMutation({
+    mutationFn: async ({ position, email, name }: { position: string; email: string; name: string }) => {
+      // Create a new interview for this position, then assign the candidate
+      const interview = await api.createInterview(position);
+      await api.assignCandidate(interview.id, email, name);
+      return interview;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["interviews"] });
+      setAddingToPosition(null);
+      setCandidateEmail("");
+      setCandidateName("");
+    },
+  });
+
+  const handleAddCandidate = (group: PositionGroup) => {
+    if (!candidateEmail) return;
+    addCandidateMutation.mutate({
+      position: group.position,
+      email: candidateEmail,
+      name: candidateName || candidateEmail.split("@")[0],
+    });
+  };
 
   const handleDelete = (id: string, title: string) => {
     if (confirm(`Delete interview "${title}"? This cannot be undone.`)) {
@@ -287,6 +314,59 @@ export default function InterviewsPage() {
                           </div>
                         </div>
                       ))}
+
+                      {/* Add candidate form */}
+                      {addingToPosition === group.position ? (
+                        <div className="px-5 py-3 border-t border-white/5 bg-white/[0.02]">
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="email"
+                              placeholder="Candidate email"
+                              value={candidateEmail}
+                              onChange={(e) => setCandidateEmail(e.target.value)}
+                              className="flex-1 bg-white/10 border border-white/20 rounded px-3 py-1.5 text-white text-sm placeholder:text-slate-500"
+                              autoFocus
+                            />
+                            <input
+                              type="text"
+                              placeholder="Name (optional)"
+                              value={candidateName}
+                              onChange={(e) => setCandidateName(e.target.value)}
+                              className="w-36 bg-white/10 border border-white/20 rounded px-3 py-1.5 text-white text-sm placeholder:text-slate-500"
+                            />
+                            <button
+                              onClick={() => handleAddCandidate(group)}
+                              disabled={!candidateEmail || addCandidateMutation.isPending}
+                              className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 disabled:bg-slate-700 text-white text-sm rounded transition-colors"
+                            >
+                              {addCandidateMutation.isPending ? "Adding..." : "Add"}
+                            </button>
+                            <button
+                              onClick={() => {
+                                setAddingToPosition(null);
+                                setCandidateEmail("");
+                                setCandidateName("");
+                              }}
+                              className="p-1.5 text-slate-400 hover:text-white"
+                            >
+                              <X className="w-4 h-4" />
+                            </button>
+                          </div>
+                          {addCandidateMutation.isError && (
+                            <p className="text-xs text-red-400 mt-1">
+                              Failed to add candidate. They may already be assigned.
+                            </p>
+                          )}
+                        </div>
+                      ) : (
+                        <button
+                          onClick={() => setAddingToPosition(group.position)}
+                          className="w-full px-5 py-2.5 text-left text-sm text-slate-400 hover:text-blue-400 hover:bg-white/5 transition-colors flex items-center gap-2 border-t border-white/5"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          Add candidate by email
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>

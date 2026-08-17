@@ -99,3 +99,6 @@ app.include_router(taxonomy_router, prefix="/api/v1")
 
 from app.api.routes.interview_config import router as interview_config_router
 app.include_router(interview_config_router, prefix="/api/v1")
+
+from app.api.routes.templates import router as templates_router
+app.include_router(templates_router, prefix="/api/v1")

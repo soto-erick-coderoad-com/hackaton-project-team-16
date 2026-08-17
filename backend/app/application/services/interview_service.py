@@ -240,8 +240,26 @@ class InterviewService:
         if interview is None:
             raise ValueError("Interview not found")
 
-        # If already ready, return existing plan (idempotent)
+        # Block plan generation if candidate was rejected (below minimum match)
         current_status = InterviewStatus(interview.get("status", "draft"))
+        if current_status == InterviewStatus.FAILED:
+            raise ValueError("Cannot generate plan: candidate was rejected due to insufficient match score.")
+
+        # Check minimum match threshold even if status wasn't set to FAILED yet
+        plan_data = interview.get("interview_plan") or {}
+        configuration = plan_data.get("_configuration", {})
+        minimum_match = configuration.get("minimum_match_percentage")
+        skill_gap_data = interview.get("skill_gap_data") or {}
+        overall_match = skill_gap_data.get("overall_match_score")
+
+        if minimum_match is not None and overall_match is not None and overall_match < minimum_match:
+            await self._repo.update(interview_id, {"status": InterviewStatus.FAILED})
+            raise ValueError(
+                f"Cannot generate plan: candidate match score ({overall_match}%) "
+                f"is below the minimum threshold ({minimum_match}%)."
+            )
+
+        # If already ready, return existing plan (idempotent)
         if current_status in (InterviewStatus.READY, InterviewStatus.IN_PROGRESS):
             return {"status": "ready", "interview_plan": interview.get("interview_plan", {})}
 
@@ -307,6 +325,47 @@ class InterviewService:
         interview_plan["_candidate_profile"] = candidate_profile
         interview_plan["_job_profile"] = job_profile
 
+        # Inject question templates (mandatory questions from templates table)
+        try:
+            from sqlalchemy import text as sql_text
+            from app.infrastructure.database.session import async_session_factory as _sf
+
+            position_title = job_profile.get("title", "")
+            async with _sf() as tmpl_session:
+                result = await tmpl_session.execute(
+                    sql_text("""
+                        SELECT id, question_text, category, difficulty, intent
+                        FROM question_templates
+                        WHERE active = true
+                        AND (scope = 'global' OR (scope = 'position' AND position_title = :position_title))
+                        ORDER BY category, created_at
+                    """),
+                    {"position_title": position_title},
+                )
+                template_rows = result.mappings().all()
+
+            if template_rows:
+                template_questions = []
+                existing_questions = interview_plan.get("questions", [])
+                for i, tmpl in enumerate(template_rows):
+                    template_questions.append({
+                        "question_id": f"tmpl_{i+1}",
+                        "category": tmpl["category"],
+                        "skill": tmpl["category"],
+                        "difficulty": tmpl["difficulty"],
+                        "question": tmpl["question_text"],
+                        "intent": tmpl["intent"] or f"Mandatory {tmpl['category']} template question",
+                        "expected_evidence": [],
+                        "follow_up_strategy": "Ask one brief follow-up if answer is shallow, then move on.",
+                        "source": "mandatory",
+                    })
+                # Prepend template questions before generated ones
+                interview_plan["questions"] = template_questions + existing_questions
+                interview_plan["total_questions"] = len(interview_plan["questions"])
+                logger.info("templates_injected", count=len(template_questions), position=position_title)
+        except Exception as e:
+            logger.warning("template_injection_failed", error=str(e))
+
         await self._repo.update(interview_id, {
             "interview_plan": interview_plan,
             "status": InterviewStatus.READY,
@@ -324,6 +383,25 @@ class InterviewService:
         interview = await self._repo.get_by_id(interview_id)
         if interview is None:
             raise ValueError("Interview not found")
+
+        # Block if candidate was rejected
+        current_status = InterviewStatus(interview.get("status", "draft"))
+        if current_status == InterviewStatus.FAILED:
+            raise ValueError("Cannot start interview: candidate was rejected due to insufficient match score.")
+
+        # Check minimum match threshold
+        plan_data = interview.get("interview_plan") or {}
+        configuration = plan_data.get("_configuration", {})
+        minimum_match = configuration.get("minimum_match_percentage")
+        skill_gap_data = interview.get("skill_gap_data") or {}
+        overall_match = skill_gap_data.get("overall_match_score")
+
+        if minimum_match is not None and overall_match is not None and overall_match < minimum_match:
+            await self._repo.update(interview_id, {"status": InterviewStatus.FAILED})
+            raise ValueError(
+                f"Cannot start interview: candidate match score ({overall_match}%) "
+                f"is below the minimum threshold ({minimum_match}%)."
+            )
 
         # If already in progress, return current state (idempotent)
         current_status = InterviewStatus(interview.get("status", "draft"))
@@ -551,18 +629,12 @@ class InterviewService:
         job_profile = interview_plan.get("_job_profile", {})
         interview_state = interview.get("interview_state", {})
 
-        # Run English Communication Evaluation
-        from app.agents.english_evaluation.agent import EnglishCommunicationEvaluator
-
-        english_evaluator = EnglishCommunicationEvaluator(self._llm, self._obs)
-
         # Build transcript from interview answers
         transcript = []
         questions = interview_plan.get("questions", [])
         answers = interview_state.get("answers", [])
         for answer in answers:
             q_id = answer.get("question_id", "")
-            # Find matching question
             question_text = ""
             for q in questions:
                 if q.get("question_id") == q_id:
@@ -572,19 +644,24 @@ class InterviewService:
                 transcript.append({"role": "interviewer", "text": question_text})
             transcript.append({"role": "candidate", "text": answer.get("answer_text", "")})
 
-        english_result = await english_evaluator.evaluate(transcript, job_profile)
-
-        # Use the ReportingAgent for structured report generation
+        # Run English evaluation and Report generation IN PARALLEL
+        import asyncio
+        from app.agents.english_evaluation.agent import EnglishCommunicationEvaluator
         from app.agents.reporting.agent import ReportingAgent
 
+        english_evaluator = EnglishCommunicationEvaluator(self._llm, self._obs)
         reporting_agent = ReportingAgent(self._llm, self._obs)
-        report = await reporting_agent.generate_report(
+
+        english_task = english_evaluator.evaluate(transcript, job_profile)
+        report_task = reporting_agent.generate_report(
             candidate_profile=candidate_profile,
             job_profile=job_profile,
             skill_gap_data=interview.get("skill_gap_data", {}),
             interview_plan=interview_plan,
             interview_state=interview_state,
         )
+
+        english_result, report = await asyncio.gather(english_task, report_task)
 
         # Merge English evaluation into the report
         report["english_evaluation"] = english_result.model_dump()
